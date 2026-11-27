@@ -1,0 +1,38 @@
+{
+  "name": "chessmuse",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ChessMuse — free-to-play competitive chess platform (pre-MVP)",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.12.0",
+    "npm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev:web": "npm run dev --workspace=@chessmuse/web",
+    "dev:server": "npm run dev --workspace=@chessmuse/server",
+    "build:packages": "npm run build --workspace=@chessmuse/contracts && npm run build --workspace=@chessmuse/chess-domain",
+    "build": "npm run build:packages && npm run build --workspace=@chessmuse/server && npm run build --workspace=@chessmuse/web",
+    "lint": "eslint .",
+    "typecheck": "npm run build:packages && npm run typecheck --workspace=@chessmuse/contracts && npm run typecheck --workspace=@chessmuse/chess-domain && npm run typecheck --workspace=@chessmuse/server && npm run typecheck --workspace=@chessmuse/web",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^22.15.0",
+    "eslint": "^9.39.1",
+    "eslint-config-next": "^16.4.6",
+    "globals": "^16.4.0",
+    "prettier": "^3.10.1",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.56.0",
+    "vitest": "^5.1.1"
+  }
+}

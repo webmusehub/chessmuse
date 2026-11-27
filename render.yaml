@@ -1,0 +1,30 @@
+# Render Blueprint for ChessMuse Backend (@chessmuse/server)
+# Free tier: 512 MB RAM, 750 instance hours/month, 5 GB outbound bandwidth/month, Singapore region
+services:
+  - type: web
+    name: chessmuse-server
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci && npm run build --workspace=@chessmuse/contracts && npm run build --workspace=@chessmuse/chess-domain && npm run build --workspace=@chessmuse/server
+    startCommand: npm run start --workspace=@chessmuse/server
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: MAX_ACTIVE_GAMES
+        value: 20
+      - key: ENABLE_PUBLIC_QUEUES
+        value: rapid_10_0
+      - key: ENABLE_RANKED_QUEUE
+        value: 'false'
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
