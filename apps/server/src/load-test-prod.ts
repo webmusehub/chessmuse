@@ -149,7 +149,9 @@ async function main(): Promise<void> {
         });
       }
       const maxAnchorWait = Math.max(...games.map((g) => g.waitAnchorMs));
-      console.log(`[load:prod] 20 concurrent games matched; waiting ${maxAnchorWait}ms for start anchor`);
+      console.log(
+        `[load:prod] 20 concurrent games matched; waiting ${maxAnchorWait}ms for start anchor`,
+      );
       if (maxAnchorWait > 0) {
         await new Promise((r) => setTimeout(r, maxAnchorWait));
       }

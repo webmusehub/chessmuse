@@ -24,5 +24,6 @@
 - **G3 Baseline (India → Tokyo, 5-RTT):** `p50 = 3127.21 ms`, `p95 = 5588.50 ms`
 - **G4 Optimized (India → Tokyo, 4-RTT + warm pool):** `p50 = 790.17 ms`, `p95 = 1370.55 ms`
 - **G5 Optimized (India → Tokyo, 2-RTT `commit_game_command`):** `p50 = 492.05 ms`, `p95 = 804.53 ms`
-- **G5 Deployed Render Singapore (`https://chessmuse-server.onrender.com`) 20-game / 40-player WSS Load Test (from India):** `p50 = 482.54 ms`, `p95 = 779.21 ms`, `p99 = 781.27 ms`, `/health` `354.1 ms`, `RSS = 102 MB`
-- **Note:** Under a 20-game simultaneous burst from India, cross-region India→Singapore WSS RTT + Singapore→Tokyo DB RTT + 12-connection free-tier pool wait places p95 at `779.21 ms` (7.2x faster than G3, though still above the `500 ms` p95 target under simultaneous 20-game burst). Public ranked matchmaking (`ENABLE_RANKED_QUEUE=false`) remains disabled.
+- **G5 1-RTT Cached-Read Optimization (India → Tokyo `verify:live`):** `p50 = 301.80 ms`, `p95 = 521.36 ms` (`txTotal p50 = 196.7 ms`, `txTotal p95 = 391.2 ms`)
+- **G5 Deployed Render Singapore (`https://chessmuse-server.onrender.com`) 20-game / 40-player WSS Load Test (from India):** `p50 = 502.95 ms`, `p95 = 701.16 ms`, `p99 = 701.31 ms`, `/health` `352.8 ms`, `RSS = 80 MB`
+- **Note:** Under a 20-game simultaneous burst from India, cross-region India→Singapore WSS RTT + Singapore→Tokyo DB RTT places p95 at `701.16 ms` (8x faster than G3, though still above the `500 ms` p95 target under simultaneous 20-game burst). Public ranked matchmaking (`ENABLE_RANKED_QUEUE=false`) remains disabled.
