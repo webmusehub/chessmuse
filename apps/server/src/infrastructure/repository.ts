@@ -1043,6 +1043,8 @@ export interface CommandLatencySample {
 export class PostgresGameRepository implements GameRepository {
   readonly mode = 'postgres' as const;
   private readonly pool: Pool;
+  private readonly gameCache = new Map<string, StoredGameRecord>();
+  private readonly commandCache = new Map<string, StoredCommandRecord>();
   readonly commandLatencySamples: CommandLatencySample[] = [];
 
   constructor(databaseUrl: string) {
@@ -1050,10 +1052,31 @@ export class PostgresGameRepository implements GameRepository {
     this.pool = new Pool({
       connectionString: databaseUrl,
       ssl: isLocal ? false : { rejectUnauthorized: false },
-      max: 10,
-      min: 2,
+      max: 12,
+      min: 4,
       idleTimeoutMillis: 30_000,
     });
+  }
+
+  private cacheActiveGame(game: StoredGameRecord): void {
+    if (game.status !== 'active') {
+      this.gameCache.delete(game.gameId);
+      return;
+    }
+    if (this.gameCache.size >= 500 && !this.gameCache.has(game.gameId)) {
+      const oldest = this.gameCache.keys().next().value;
+      if (oldest) this.gameCache.delete(oldest);
+    }
+    this.gameCache.set(game.gameId, game);
+  }
+
+  private cacheCommand(rec: StoredCommandRecord): void {
+    const key = `${rec.gameId}:${rec.commandId}`;
+    if (this.commandCache.size >= 2000 && !this.commandCache.has(key)) {
+      const oldest = this.commandCache.keys().next().value;
+      if (oldest) this.commandCache.delete(oldest);
+    }
+    this.commandCache.set(key, rec);
   }
 
   async warmUp(): Promise<void> {
@@ -1276,6 +1299,7 @@ export class PostgresGameRepository implements GameRepository {
 
     const loaded = await this.loadGameInTx(client, inserted.rows[0]!.id);
     if (!loaded) throw new Error('GAME_CREATE_FAILED');
+    this.cacheActiveGame(loaded);
     return loaded;
   }
 
@@ -1426,6 +1450,178 @@ export class PostgresGameRepository implements GameRepository {
         };
   }): Promise<CommandAck> {
     const tTotal0 = performance.now();
+    const cachedCmd = this.commandCache.get(`${params.gameId}:${params.commandId}`);
+    if (cachedCmd) {
+      if (
+        cachedCmd.actorId !== params.actorId ||
+        cachedCmd.commandType !== params.commandType ||
+        cachedCmd.requestHash !== params.requestHash
+      ) {
+        return {
+          ok: false,
+          commandId: params.commandId,
+          code: 'VALIDATION_ERROR',
+          message: 'Command ID reused with mismatched payload or actor.',
+        };
+      }
+      return cachedCmd.response;
+    }
+
+    const cachedGame = this.gameCache.get(params.gameId);
+    if (cachedGame) {
+      const outcome = params.apply(cachedGame);
+      if (outcome.ok) {
+        const { patch } = outcome;
+        let ratingChanges: RatingChanges | undefined;
+        const eligibleForRating =
+          isEligibleForRatedUpdate({
+            mode: cachedGame.mode,
+            rated: cachedGame.rated,
+            status: patch.status,
+            result: patch.result,
+            whiteId: cachedGame.whiteId,
+            blackId: cachedGame.blackId,
+          }) &&
+          (patch.result === '1-0' || patch.result === '0-1' || patch.result === '1/2-1/2');
+
+        if (
+          eligibleForRating &&
+          (patch.result === '1-0' || patch.result === '0-1' || patch.result === '1/2-1/2')
+        ) {
+          const rRes = await this.pool.query<{ player_id: string; rating: number }>(
+            `select player_id, rating from chess_private.ratings
+             where category = $1::chess_private.rating_category and player_id in ($2, $3)`,
+            [cachedGame.category, cachedGame.whiteId, cachedGame.blackId],
+          );
+          const wRating =
+            rRes.rows.find((r) => r.player_id === cachedGame.whiteId)?.rating ?? INITIAL_RATING;
+          const bRating =
+            rRes.rows.find((r) => r.player_id === cachedGame.blackId)?.rating ?? INITIAL_RATING;
+          const calc = computeMatchRatingUpdates({
+            whiteRating: wRating,
+            blackRating: bRating,
+            result: patch.result,
+          });
+          ratingChanges = {
+            whiteBefore: calc.whiteBefore,
+            whiteAfter: calc.whiteAfter,
+            whiteDelta: calc.whiteDelta,
+            blackBefore: calc.blackBefore,
+            blackAfter: calc.blackAfter,
+            blackDelta: calc.blackDelta,
+          };
+        }
+
+        const nextMoves = patch.appendedMove
+          ? [
+              ...cachedGame.moves,
+              {
+                ply: patch.appendedMove.ply,
+                uci: patch.appendedMove.uci,
+                san: patch.appendedMove.san,
+                fenAfter: patch.appendedMove.fenAfter,
+                whiteMs: patch.appendedMove.whiteMs,
+                blackMs: patch.appendedMove.blackMs,
+              },
+            ]
+          : cachedGame.moves;
+
+        const updated: StoredGameRecord = {
+          ...cachedGame,
+          currentFen: patch.currentFen,
+          ply: patch.ply,
+          version: patch.version,
+          whiteMs: patch.whiteMs,
+          blackMs: patch.blackMs,
+          activeColor: patch.activeColor,
+          clockAnchorMs: patch.clockAnchorMs,
+          pendingDrawBy: patch.pendingDrawBy,
+          status: patch.status,
+          result: patch.result,
+          termination: patch.termination,
+          endedAt: patch.status !== 'active' ? new Date().toISOString() : cachedGame.endedAt,
+          moves: nextMoves,
+          ratingChanges: ratingChanges ?? cachedGame.ratingChanges,
+        };
+
+        const snapshot = toGameSnapshot(updated, Date.now());
+        const ack: CommandAck = {
+          ok: true,
+          commandId: params.commandId,
+          version: snapshot.version,
+          snapshot,
+        };
+
+        const tWrite0 = performance.now();
+        const commitRes = await this.pool.query<{ res: CommandAck }>(
+          `select chess_private.commit_game_command(
+             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+             $15::chess_private.game_status, $16::chess_private.result_code, $17, $18::jsonb,
+             $19, $20, $21, $22, $23, $24, $25, $26, $27, $28
+           ) as res`,
+          [
+            params.gameId,
+            params.commandId,
+            params.actorId,
+            params.commandType,
+            params.requestHash,
+            params.expectedVersion,
+            patch.currentFen,
+            patch.ply,
+            patch.version,
+            patch.whiteMs,
+            patch.blackMs,
+            patch.activeColor,
+            patch.clockAnchorMs ? new Date(patch.clockAnchorMs).toISOString() : null,
+            patch.pendingDrawBy,
+            patch.status,
+            patch.result,
+            patch.termination,
+            JSON.stringify(ack),
+            patch.appendedMove?.playerId ?? null,
+            patch.appendedMove?.uci ?? null,
+            patch.appendedMove?.san ?? null,
+            Boolean(eligibleForRating && ratingChanges),
+            ratingChanges?.whiteBefore ?? null,
+            ratingChanges?.whiteAfter ?? null,
+            ratingChanges?.blackBefore ?? null,
+            ratingChanges?.blackAfter ?? null,
+            32,
+            'elo_k32_v1',
+          ],
+        );
+        const writeMs = performance.now() - tWrite0;
+        const totalMs = performance.now() - tTotal0;
+        const finalAck = commitRes.rows[0]?.res ?? ack;
+        if (finalAck.ok) {
+          this.cacheActiveGame(updated);
+          this.cacheCommand({
+            gameId: params.gameId,
+            commandId: params.commandId,
+            actorId: params.actorId,
+            commandType: params.commandType,
+            requestHash: params.requestHash,
+            outcome: 'accepted',
+            response: finalAck,
+          });
+        } else {
+          this.gameCache.delete(params.gameId);
+        }
+        if (this.commandLatencySamples.length < 500) {
+          this.commandLatencySamples.push({
+            poolWaitMs: 0,
+            beginMs: 0,
+            readMs: 0,
+            writeMs,
+            commitMs: 0,
+            totalMs,
+          });
+        }
+        return finalAck;
+      }
+      // Fall through to DB read only for rejected/stale commands so DB remains authoritative for duplicate-command checks
+    }
+
     const client = await this.pool.connect();
     const poolWaitMs = performance.now() - tTotal0;
     try {
@@ -1734,7 +1930,11 @@ export class PostgresGameRepository implements GameRepository {
         });
       }
 
-      return commitRes.rows[0]?.res ?? ack;
+      const finalAck = commitRes.rows[0]?.res ?? ack;
+      if (finalAck.ok) {
+        this.cacheActiveGame(updated);
+      }
+      return finalAck;
     } finally {
       client.release();
     }
@@ -1826,6 +2026,8 @@ export class PostgresGameRepository implements GameRepository {
   }
 
   async abortAllActiveGamesOnStartup(): Promise<number> {
+    this.gameCache.clear();
+    this.commandCache.clear();
     return this.withTx(async (client) => {
       const res = await client.query<{ id: string }>(
         `update chess_private.games

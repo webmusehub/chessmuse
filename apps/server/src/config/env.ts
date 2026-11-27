@@ -10,7 +10,7 @@ const ServerEnvSchema = z.object({
     .transform((val) =>
       val
         .split(',')
-        .map((origin) => origin.trim())
+        .map((origin) => origin.trim().replace(/\/+$/, ''))
         .filter((origin) => origin.length > 0),
     ),
   MAX_ACTIVE_GAMES: z.coerce.number().int().min(1).max(500).default(20),
