@@ -6,7 +6,7 @@ services:
     runtime: node
     plan: free
     region: singapore
-    buildCommand: npm ci && npm run build --workspace=@chessmuse/contracts && npm run build --workspace=@chessmuse/chess-domain && npm run build --workspace=@chessmuse/server
+    buildCommand: npm ci --include=dev && npm run build --workspace=@chessmuse/contracts && npm run build --workspace=@chessmuse/chess-domain && npm run build --workspace=@chessmuse/server
     startCommand: npm run start --workspace=@chessmuse/server
     healthCheckPath: /health
     envVars:
