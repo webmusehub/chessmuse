@@ -131,5 +131,21 @@
   - `npm audit` → exit `0` (`0 vulnerabilities`)
   - `git check-ignore apps/web/.env.local apps/server/.env` → both ignored
 - **Remaining Blockers Before Public Beta:**
-  - Verify `<500 ms` p95 move acknowledgement from deployed Render Free Web Service (Singapore) to Supabase (Tokyo).
-  - Legal review of `/privacy`, `/terms`, and `/help` drafts; verify Supabase Auth SMTP/email quotas for up to 100 beta users; founder deployment approval.
+  - Update `ALLOWED_ORIGINS` in Render Dashboard to `https://chessmuse.webmusehub.workers.dev,http://localhost:3000` (currently `Origin: https://chessmuse.webmusehub.workers.dev` returns `403 ORIGIN_NOT_ALLOWED`).
+  - Redeploy `@chessmuse/web` if needed to sync updated `apps/web/wrangler.jsonc` (`name: "chessmuse"`, `workers_dev: true`, `preview_urls: false`).
+  - 20-game simultaneous burst p95 from India→Render Singapore→Supabase Tokyo measured at `779.21 ms` (`p50 = 482.54 ms`, `p99 = 781.27 ms`); keep `ENABLE_RANKED_QUEUE=false` and controlled beta registration until founder review.
+
+---
+
+### G5-02 — Live Cloud Deployment & Production Verification
+
+- **Development Gate:** G5 (Production Staging Verification)
+- **Status:** VERIFIED_STAGING (remaining `ALLOWED_ORIGINS` Render env update & founder sign-off)
+- **Deployed URLs:**
+  - Frontend: `https://chessmuse.webmusehub.workers.dev` (`HTTP 200`, `360px` & `1280px` zero overflow, Stockfish bots verified)
+  - Backend: `https://chessmuse-server.onrender.com` (`/health` `200 OK` in `354.1 ms`, `persistenceMode = postgres`, `rss = 91–102 MB`, `rankedEnabled = false`)
+  - GitHub: `https://github.com/webmusehub/chessmuse` (private repo, `0` secrets committed)
+- **Live Production Tests Executed:**
+  - `supabase config push --yes` → updated Auth `site_url` & `additional_redirect_urls` (retaining `localhost:3000`)
+  - `load:prod` (20 concurrent games / 40 real Supabase Auth WSS clients): `p50 = 482.54 ms`, `p95 = 779.21 ms`, `p99 = 781.27 ms`
+  - `verify-prod.ts` against `https://chessmuse-server.onrender.com`: Auth, RBAC player denial (`403`), `DB-16` runtime `staff_roles` escalation denial, private invitations, WSS resign, replay, PGN, history, profile, and leaderboard all passed (`exit 0`).

@@ -15,10 +15,10 @@
 | **Cloudflare Workers (`@opennextjs/cloudflare`)** | 100k requests/day, 128 MB RAM, 10 ms CPU/invocation, 3 MiB compressed Worker limit | Global edge | Next.js App Router SSR via OpenNext (`nodejs_compat`); static assets served free | 3 MiB gzipped Worker limit & 10 ms CPU limit require keeping Stockfish WASM/board client-side only. |
 | **Supabase (Free Tier)** | 500 MB DB, 5 GB egress, Supavisor session pooler (`pool_size: 15`) | `ap-northeast-1` (Tokyo) | PostgreSQL + Auth | Pauses after 7 days inactivity; built-in SMTP has tight hourly email limits for public signup. |
 
-## 2. Recommended ₹0 Architecture
-- **Frontend (`@chessmuse/web`):** Deploy to Cloudflare Workers via `@opennextjs/cloudflare` (`1.20.19`) using `apps/web/wrangler.jsonc` and `apps/web/open-next.config.ts`, serving `/engine/stockfish-19-lite-single.*` and 50 static assets via `ASSETS`. Verified via `wrangler deploy --dry-run`: **Total Upload `6402.49 KiB` / gzip `1314.64 KiB`** (`1.28 MiB`, well within the 3 MiB Free Plan limit).
-- **Backend (`@chessmuse/server`):** Deploy to **Render Free Web Service (Singapore)** using `render.yaml` (`NODE_ENV=production`, `ENABLE_RANKED_QUEUE=false`, `ENABLE_PUBLIC_QUEUES=rapid_10_0`, `MAX_ACTIVE_GAMES=20`).
-- **Database & Auth:** Existing Supabase project (`ap-northeast-1`).
+## 2. Recommended ₹0 Architecture (Deployed Staging)
+- **Frontend (`@chessmuse/web`):** Deployed to Cloudflare Workers (`https://chessmuse.webmusehub.workers.dev`) via `@opennextjs/cloudflare` (`1.20.19`) using `apps/web/wrangler.jsonc` (`name: "chessmuse"`, `workers_dev: true`, `preview_urls: false`) and `apps/web/open-next.config.ts`, serving `/engine/stockfish-19-lite-single.*` and 50 static assets via `ASSETS`. Verified via `wrangler deploy --dry-run`: **Total Upload `6402.49 KiB` / gzip `1314.64 KiB`** (`1.28 MiB`, well within the 3 MiB Free Plan limit).
+- **Backend (`@chessmuse/server`):** Deployed to **Render Free Web Service (Singapore)** (`https://chessmuse-server.onrender.com`) using `render.yaml` (`NODE_ENV=production`, `ENABLE_RANKED_QUEUE=false`, `ENABLE_PUBLIC_QUEUES=rapid_10_0`, `MAX_ACTIVE_GAMES=20`).
+- **Database & Auth:** Existing Supabase project (`mwpdpgtpshshacaqdkik`, `ap-northeast-1` Tokyo). `site_url` set to `https://chessmuse.webmusehub.workers.dev` with production & `http://localhost:3000` redirect URLs pushed via `supabase config push`.
 
 ## 3. Latency & 2-RTT Optimization
 - **G3 Baseline (India → Tokyo, 5-RTT):** `p50 = 3127.21 ms`, `p95 = 5588.50 ms`
