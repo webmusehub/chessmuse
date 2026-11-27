@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { io as ioClient, type Socket as ClientSocket } from 'socket.io-client';
 import type { CommandAck, MatchReservationEvent } from '@chessmuse/contracts';
 import { loadServerEnv } from './config/env.js';
+import { PostgresGameRepository } from './infrastructure/repository.js';
 
 /**
  * Production Socket.IO + REST Load & Security Verification Script.
@@ -35,6 +36,12 @@ async function main(): Promise<void> {
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
     console.error('[load:prod] Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY');
     process.exit(2);
+  }
+
+  if (env.DATABASE_URL) {
+    const cleanupRepo = new PostgresGameRepository(env.DATABASE_URL);
+    await cleanupRepo.abortAllActiveGamesOnStartup();
+    await cleanupRepo.close();
   }
 
   const tHealth0 = performance.now();
@@ -105,13 +112,21 @@ async function main(): Promise<void> {
     console.log('[load:prod] 40 authenticated WSS sockets connected');
 
     try {
-      const games: Array<{ gameId: string; white: ClientSocket; black: ClientSocket }> = [];
+      const games: Array<{
+        gameId: string;
+        white: ClientSocket;
+        black: ClientSocket;
+        waitAnchorMs: number;
+      }> = [];
       for (let g = 0; g < 20; g += 1) {
         const sA = sockets[g * 2]!;
         const sB = sockets[g * 2 + 1]!;
         const rAP = new Promise<MatchReservationEvent>((r) => sA.once('match:reservation', r));
         const rBP = new Promise<MatchReservationEvent>((r) => sB.once('match:reservation', r));
-        const mAP = new Promise<{ gameId: string }>((r) => sA.once('game:matched', r));
+        const mAP = new Promise<{
+          gameId: string;
+          snapshot: { clockAnchorMs: number | null; serverTimeMs: number };
+        }>((r) => sA.once('game:matched', r));
         await Promise.all([
           emitAck(sA, 'queue:join', { presetId: 'rapid_10_0', rated: false }),
           emitAck(sB, 'queue:join', { presetId: 'rapid_10_0', rated: false }),
@@ -122,13 +137,22 @@ async function main(): Promise<void> {
           emitAck(sB, 'match:ready', { reservationId: rB.reservationId, ready: true }),
         ]);
         const matched = await mAP;
+        const anchorDelay =
+          matched.snapshot.clockAnchorMs !== null
+            ? Math.max(0, matched.snapshot.clockAnchorMs - matched.snapshot.serverTimeMs + 150)
+            : 0;
         games.push({
           gameId: matched.gameId,
           white: rA.yourColor === 'w' ? sA : sB,
           black: rA.yourColor === 'w' ? sB : sA,
+          waitAnchorMs: anchorDelay,
         });
       }
-      console.log('[load:prod] 20 concurrent games matched');
+      const maxAnchorWait = Math.max(...games.map((g) => g.waitAnchorMs));
+      console.log(`[load:prod] 20 concurrent games matched; waiting ${maxAnchorWait}ms for start anchor`);
+      if (maxAnchorWait > 0) {
+        await new Promise((r) => setTimeout(r, maxAnchorWait));
+      }
 
       const latencies: number[] = [];
       await Promise.all(
